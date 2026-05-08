@@ -1,0 +1,115 @@
+# Production docker-compose — for a VPS (Hetzner / DigitalOcean / Lightsail / etc.)
+#
+# This stack runs the full app on a single VM. Pair it with Caddy or Traefik for
+# automatic HTTPS via Let's Encrypt. Storage volume persists renders across reboots.
+#
+# Usage on a fresh Ubuntu VM:
+#   sudo apt update && sudo apt install -y docker.io docker-compose-v2
+#   git clone <your repo> vocamv && cd vocamv
+#   cp .env.example .env && nano .env     # set JWT_SECRET, DOMAIN, etc.
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# To get HTTPS automatically, set DOMAIN in .env and use the bundled Caddy service.
+
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vocamv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+      POSTGRES_DB: ${POSTGRES_DB:-vocamv}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vocamv}"]
+      interval: 10s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+
+  app:
+    build:
+      context: ./backend
+    restart: always
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      ENV: production
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required}
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRE_MIN: 1440
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vocamv}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vocamv}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      STORAGE_DIR: /storage
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://${DOMAIN}}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-30}
+    volumes:
+      - storage:/storage
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2"
+
+  worker:
+    build:
+      context: ./backend
+    restart: always
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      ENV: production
+      JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vocamv}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vocamv}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      STORAGE_DIR: /storage
+    volumes:
+      - storage:/storage
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=2
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: always
+    depends_on:
+      - app
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: http://app:8000
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+
+volumes:
+  pg_data:
+  redis_data:
+  storage:
+  caddy_data:
+  caddy_config:

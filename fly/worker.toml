@@ -1,0 +1,31 @@
+# Fly.io app config — Celery worker
+# Usage:
+#   cd backend
+#   fly launch --config ../fly/worker.toml --copy-config --no-deploy --name vocamv-worker
+#   fly secrets set JWT_SECRET="..." DATABASE_URL="..." REDIS_URL="..." \
+#                   CELERY_BROKER_URL="..." CELERY_RESULT_BACKEND="..."
+#   fly deploy --config ../fly/worker.toml
+
+app = "vocamv-worker"
+primary_region = "nrt"
+
+[build]
+dockerfile = "Dockerfile"
+
+[env]
+ENV = "production"
+STORAGE_DIR = "/data"
+
+# No http_service: this is a background worker.
+
+[[mounts]]
+source = "vocamv_storage"
+destination = "/data"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "512mb"
+cpus = 1
+
+[processes]
+app = "celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=1"

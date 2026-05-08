@@ -1,0 +1,22 @@
+# Caddy reverse proxy with automatic Let's Encrypt HTTPS.
+# Replace `example.com` with your real domain in .env (DOMAIN=...) — Caddy reads it via env.
+
+{$DOMAIN} {
+    encode zstd gzip
+
+    # API → backend container
+    @api path /api/* /healthz /docs /openapi.json /redoc
+    handle @api {
+        reverse_proxy app:8000
+    }
+
+    # Everything else → Next.js frontend
+    handle {
+        reverse_proxy frontend:3000
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

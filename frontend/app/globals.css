@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0a0c10;
+  --fg: #e6edf3;
+  --cyan: #22d3ee;
+  --red: #ff3258;
+  --deep: #0b1d4a;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--fg);
+  min-height: 100%;
+}
+
+body {
+  font-family: var(--font-sans, "Inter"), system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  letter-spacing: 0.005em;
+  background-image:
+    radial-gradient(1200px 600px at 80% -10%, rgba(34, 211, 238, 0.08), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(255, 50, 88, 0.07), transparent 60%),
+    linear-gradient(180deg, #08090d 0%, #0a0c10 100%);
+}
+
+@layer components {
+  .glass {
+    @apply bg-ink-800/60 backdrop-blur-md border border-white/5 rounded-xl;
+  }
+  .glow-text {
+    text-shadow: 0 0 8px rgba(34, 211, 238, 0.5), 0 0 16px rgba(34, 211, 238, 0.25);
+  }
+  .grid-bg {
+    background-image: linear-gradient(rgba(34, 211, 238, 0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(34, 211, 238, 0.07) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  .scanline::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, transparent 0%, rgba(34, 211, 238, 0.05) 50%, transparent 100%);
+    pointer-events: none;
+    animation: scan 4s linear infinite;
+    mix-blend-mode: screen;
+  }
+}
+
+::selection {
+  background: rgba(34, 211, 238, 0.35);
+}
+
+input,
+textarea,
+select {
+  color-scheme: dark;
+}

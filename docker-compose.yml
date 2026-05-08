@@ -1,0 +1,105 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: vocamv-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vocamv
+      POSTGRES_PASSWORD: vocamv_pass
+      POSTGRES_DB: vocamv
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vocamv"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: vocamv-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vocamv-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://vocamv:vocamv_pass@db:5432/vocamv
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      JWT_SECRET: change-me-in-production-please
+      ENV: docker
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - storage:/app/storage
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vocamv-worker
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://vocamv:vocamv_pass@db:5432/vocamv
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      JWT_SECRET: change-me-in-production-please
+      ENV: docker
+    volumes:
+      - ./backend:/app
+      - storage:/app/storage
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=2
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: vocamv-frontend
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      # Server-side rewrite target inside the Docker network. Browser still hits
+      # http://localhost:3000/api/* and Next.js proxies to the app container.
+      NEXT_PUBLIC_API_URL: http://app:8000
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+
+volumes:
+  pg_data:
+  redis_data:
+  storage:

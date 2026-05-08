@@ -1,0 +1,91 @@
+# Render Blueprint — one-click backend deploy
+# https://render.com/docs/blueprint-spec
+#
+# Usage:
+#   1. Push this repo to GitHub
+#   2. Visit https://dashboard.render.com/blueprints/new
+#   3. Pick this repo, Render reads render.yaml and provisions everything below
+#
+# Free-tier notes:
+#   - The web service sleeps after 15 minutes of no traffic and wakes on first request
+#     (~30 second cold start). For always-on, upgrade web to "Starter" ($7/mo).
+#   - Render's managed Postgres free tier expires after 90 days; this blueprint uses
+#     external connection strings via env vars so you can swap to Neon (always-on free)
+#     or Supabase if you prefer. See deploy/RENDER.md for details.
+#   - The worker sticks to a free instance type; it has no inbound port.
+
+services:
+  - type: web
+    name: vocamv-app
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRE_MIN
+        value: 1440
+      - key: STORAGE_DIR
+        value: /tmp/vocamv
+      - key: MAX_UPLOAD_MB
+        value: 30
+      - key: ALLOWED_ORIGINS
+        sync: false   # set to your Vercel URL after the frontend is deployed
+      - key: DATABASE_URL
+        sync: false   # set to your Neon connection string
+      - key: REDIS_URL
+        sync: false   # set to rediss://default:<password>@<host>:6379 from Upstash
+      - key: CELERY_BROKER_URL
+        sync: false
+      - key: CELERY_RESULT_BACKEND
+        sync: false
+    dockerCommand: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  - type: worker
+    name: vocamv-worker
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: JWT_SECRET
+        fromService:
+          type: web
+          name: vocamv-app
+          envVarKey: JWT_SECRET
+      - key: STORAGE_DIR
+        value: /tmp/vocamv
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: vocamv-app
+          envVarKey: DATABASE_URL
+      - key: REDIS_URL
+        fromService:
+          type: web
+          name: vocamv-app
+          envVarKey: REDIS_URL
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: web
+          name: vocamv-app
+          envVarKey: CELERY_BROKER_URL
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: web
+          name: vocamv-app
+          envVarKey: CELERY_RESULT_BACKEND
+    dockerCommand: >
+      celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=1
